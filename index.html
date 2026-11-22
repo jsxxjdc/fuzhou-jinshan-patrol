@@ -221,7 +221,9 @@
   .toast.show{transform:translate(-50%,0);opacity:1}
 
   .sec,.cbox{overflow-x:auto}
-  #inp-date{pointer-events:none;background:var(--g50);color:var(--g600)}
+  #inp-date{background:#fff;color:var(--g800)}
+  .date-hint{display:none;width:100%;font-size:13px;font-weight:700;color:#b45309;background:#fffbeb;border:1px solid #fde68a;border-radius:var(--r-sm);padding:8px 12px}
+  .date-hint.on{display:block}
   @media(max-width:900px){
     .topnav{padding:10px 16px;height:auto;gap:6px}
     .brand .logo{width:36px;height:36px;font-size:15px;border-radius:10px}
@@ -313,7 +315,7 @@
 <!-- ===== 巡课端 ===== -->
 <div id="pg-patrol" class="pg on">
   <div class="card bar">
-    <div class="field"><label>日期（自动）</label><input type="date" id="inp-date" disabled></div>
+    <div class="field"><label>日期（可修改）</label><input type="date" id="inp-date" onchange="onDateChange()"></div>
     <div class="field"><label>星期</label>
       <select id="inp-wday" onchange="onWdayChange()">
         <option value="0">星期一</option><option value="1">星期二</option><option value="2">星期三</option><option value="3">星期四</option><option value="4">星期五</option>
@@ -324,6 +326,7 @@
       <div class="track"><div class="fill" id="prog-fill" style="width:0%"></div></div>
       <div class="lbl" id="prog-lbl">0 / 0</div>
     </div>
+    <div class="date-hint" id="date-hint"></div>
   </div>
   <div class="allbar">🏫 1~6年级全校巡课（每天1位老师）：点击教师名字逐班评价，全部班级检查完后，在下方统一填写 3 条巡课反馈并提交即可</div>
   <div class="cgrid" id="cgrid"></div>
@@ -502,7 +505,8 @@ function init(){
   const now=new Date();
   const today=now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0')+'-'+String(now.getDate()).padStart(2,'0');
   $('inp-date').value=today;
-  $('inp-date').disabled=true;try{$('inp-date').readOnly=true;}catch(e){}
+  $('inp-date').max=today;   // 只能改到当天及以前，避免误登记未来日期
+  $('inp-date').disabled=false;try{$('inp-date').readOnly=false;}catch(e){}
   // 跨天自动更新：新的一天清空本地巡课状态（昨天的记录不再显示、不进入今天的提交）
   let lastDate='';
   try{lastDate=localStorage.getItem('cb_lastdate')||'';}catch(e){}
@@ -546,7 +550,26 @@ function confirmInsp(){
   if(go)doSubmit();
 }
 
-function onDateChange(){} // 日期自动固定，不允许手动选择
+function todayStr(){const n=new Date();return n.getFullYear()+'-'+String(n.getMonth()+1).padStart(2,'0')+'-'+String(n.getDate()).padStart(2,'0');}
+// 日期改为可修改：只切换当前登记的日期，不修改云端已有的任何记录
+function onDateChange(){
+  const d=getDate();if(!d)return;
+  const wd=new Date(d+'T00:00:00').getDay();
+  if(wd>=1&&wd<=5){S.wdIdx=wd-1;$('inp-wday').value=wd-1;}
+  updateDateHint();
+  renderGrid();updateProg();
+}
+function updateDateHint(){
+  const h=$('date-hint');if(!h)return;
+  const d=getDate(),t=todayStr();
+  if(!d||d===t){h.className='date-hint';h.textContent='';return;}
+  const wd=new Date(d+'T00:00:00').getDay();
+  const wdTxt=['周日','周一','周二','周三','周四','周五','周六'][wd];
+  h.className='date-hint on';
+  h.textContent=(wd===0||wd===6)
+    ?`已选择 ${d}（${wdTxt}）：周末没有早读安排，请确认日期是否正确`
+    :`正在补登 ${d}（${wdTxt}）的记录；提交只新增这一天的记录，后台已有数据不会改动`;
+}
 function onWdayChange(){S.wdIdx=+$('inp-wday').value;renderGrid();updateProg();}
 
 // GRID（全校1~6年级同页展示，每天一位老师巡全校一次提交）
@@ -639,6 +662,11 @@ function undoAction(){
 
 // SUBMIT
 function doSubmit(){
+  if(!getDate()){
+    $('submit-hint').textContent='请先选择登记日期（默认当天，可改成以前的日期）';
+    $('submit-hint').style.color='var(--err)';
+    return;
+  }
   // 检查人员：仅内存记录，未填写时弹窗让老师填写（确定后自动继续提交）
   const insp=(S.inspector||'').trim();
   if(!insp){
@@ -660,7 +688,11 @@ function doSubmit(){
   [1,2,3].forEach(i=>$('inp-fb'+i).classList.remove('er'));
   const fb=fbArr.map((t,i)=>'反馈'+(i+1)+'：'+t).join('\n');
 
-  const d=getDate(),sub={date:d,weekday:getWday(),inspector:insp,feedback:fb,ts:new Date().toISOString(),records:[],grade:'全校'};
+  const d=getDate();
+  const __wd=new Date(d+'T00:00:00').getDay();
+  if(__wd===0||__wd===6){if(!confirm(`所选日期 ${d} 是周末，没有早读安排。\n确定仍要登记吗？`))return;}
+  if(d!==todayStr()){if(!confirm(`本次将登记到 ${d}（补登）。\n后台已有的其他记录不会改动，只新增/更新这一天的记录。\n确定提交吗？`))return;}
+  const sub={date:d,weekday:getWday(),inspector:insp,feedback:fb,ts:new Date().toISOString(),records:[],grade:'全校'};
   // 全校一次提交：收集今天所有年级已评价的班级（每天1位老师巡全校）
   for(const[k,r]of Object.entries(S.rec)){
     if(r.date===d){
